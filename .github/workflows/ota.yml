@@ -1,0 +1,111 @@
+name: OTA feed
+
+# Rebuilds <variant>/<rom>/builds from the SourceForge project folders and
+# deploys them to GitHub Pages.  The ROM build workflow triggers this with a
+# repository_dispatch carrying the zip metadata and the feed coordinates; the
+# schedule is a fallback for zips uploaded to SourceForge by hand.
+
+on:
+  repository_dispatch:
+    types: [piano-release]
+  workflow_dispatch:
+    inputs:
+      url:
+        description: 'Zip URL (empty = scan the SourceForge project)'
+        required: false
+      variant:
+        description: 'gapps or vanilla'
+        default: vanilla
+      rom:
+        description: 'ROM folder, for example lineage'
+        default: lineage
+  schedule:
+    - cron: '23 */6 * * *'
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: ota
+  cancel-in-progress: false
+
+env:
+  SF_PROJECT: ${{ vars.SF_PROJECT || 'piano-ota' }}
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Update the feeds
+        env:
+          PAYLOAD: ${{ toJSON(github.event.client_payload) }}
+          INPUT_URL: ${{ inputs.url }}
+          INPUT_VARIANT: ${{ inputs.variant }}
+          INPUT_ROM: ${{ inputs.rom }}
+        run: |
+          set -euo pipefail
+          payload=$(mktemp)
+          printf '%s' "${PAYLOAD:-}" > "$payload"
+
+          url=$(jq -r '.url // empty' "$payload" 2>/dev/null || true)
+          variant=$(jq -r '.variant // empty' "$payload" 2>/dev/null || true)
+          rom=$(jq -r '.rom // empty' "$payload" 2>/dev/null || true)
+
+          if [ -z "$url" ]; then
+            url="${INPUT_URL:-}"
+            variant="${INPUT_VARIANT:-vanilla}"
+            rom="${INPUT_ROM:-lineage}"
+          fi
+
+          if [ -n "$url" ]; then
+            args=(--variant "$variant" --rom "$rom" --url "$url")
+            for field in filename sha256 size sdk patch ranges datetime type version; do
+              value=$(jq -r --arg f "$field" '.[$f] // empty' "$payload" 2>/dev/null || true)
+              if [ -n "$value" ]; then
+                args+=("--$field" "$value")
+              fi
+            done
+            python3 tools/ota.py add "${args[@]}"
+          else
+            python3 tools/ota.py sync --sf-project "$SF_PROJECT"
+          fi
+
+          python3 tools/ota.py check --all
+
+      - name: Commit
+        run: |
+          set -euo pipefail
+          git config user.name 'piano-ota[bot]'
+          git config user.email 'piano-ota@users.noreply.github.com'
+          if git status --porcelain -- gapps vanilla | grep -q .; then
+            git add gapps vanilla
+            git commit -m "piano: update the OTA feeds"
+            git push
+          else
+            echo 'Feeds are already up to date.'
+          fi
+
+      - name: Build the site
+        run: |
+          mkdir -p _site
+          for dir in gapps vanilla; do
+            [ -d "$dir" ] && cp -r "$dir" _site/
+          done
+          sed "s/__SF_PROJECT__/${SF_PROJECT}/g" index.html > _site/index.html
+          cp .nojekyll _site/
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - id: deploy
+        uses: actions/deploy-pages@v4
