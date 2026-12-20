@@ -5,9 +5,9 @@ published with GitHub Pages.  Feeds are laid out as
 `<variant>/<rom>/builds`:
 
 ```
-https://xiaomi-pad-8-pro-development.github.io/ota/vanilla/lineage/builds
-https://xiaomi-pad-8-pro-development.github.io/ota/gapps/lineage/builds
-https://xiaomi-pad-8-pro-development.github.io/ota/vanilla/crdroid/builds
+https://pelmenchik523.github.io/ota/vanilla/lineage/builds
+https://pelmenchik523.github.io/ota/gapps/lineage/builds
+https://pelmenchik523.github.io/ota/vanilla/crdroid/builds
 ...
 ```
 
